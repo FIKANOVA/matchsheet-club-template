@@ -1,0 +1,122 @@
+---
+import JsonLd from "../../components/JsonLd.astro";
+import MatchHero from "../../components/match/MatchHero.astro";
+import MatchStats from "../../components/match/MatchStats.astro";
+import Timeline from "../../components/match/Timeline.astro";
+import SectionHead from "../../components/ui/SectionHead.astro";
+import Base from "../../layouts/Base.astro";
+import { clubName, COLLECTIONS, toFixture } from "../../lib/content";
+import { formatLongDate, plainText } from "../../lib/format";
+import { packFor } from "../../lib/sport";
+import { sportName, sportsEvent } from "../../lib/jsonld";
+import { entryBySlug, playersNamed } from "../../lib/queries";
+import { cachePage, loadCompetitions, loadSite } from "../../lib/request";
+import { sportsRouteUrl } from "../../lib/standings";
+import { matchSections, namedPlayers } from "../../lib/view/match";
+import { squadByName } from "../../lib/view/squad";
+import { competitionName, competitionSport } from "../../lib/view/site";
+import { PortableText } from "emdash/ui";
+
+export const prerender = false;
+
+const slug = Astro.params.slug ?? "";
+const [found, ctx, competitionsFound] = await Promise.all([
+	entryBySlug(COLLECTIONS.fixtures, slug),
+	loadSite(Astro.locals),
+	loadCompetitions(Astro.locals),
+]);
+const { entry } = found;
+const { competitions } = competitionsFound;
+if (!entry) {
+	cachePage(Astro, ctx, [found, competitionsFound]);
+	return Astro.rewrite("/404");
+}
+
+const f = toFixture(entry);
+const home = clubName(ctx.clubs, f.home);
+const away = clubName(ctx.clubs, f.away);
+const title = `${home} v ${away}`;
+const league = competitionName(competitions, f.competition);
+const hasScore = f.homeScore !== null && f.awayScore !== null;
+const icsUrl = sportsRouteUrl(Astro.url, "calendar", { id: f.id });
+const report = Array.isArray(entry.data.report) ? entry.data.report : null;
+const description =
+	plainText(report) ||
+	(f.status === "ft" && hasScore
+		? `${home} ${f.homeScore}, ${away} ${f.awayScore}${league ? `, ${league}` : ""}.`
+		: `${title}${f.date ? `, ${formatLongDate(f.date, ctx.timeZone)}` : ""}${f.venue ? ` at ${f.venue}` : ""}.`);
+const pack = packFor(competitionSport(competitions, f.competition));
+// Our squad by name, so match events can show number and position: only the
+// players the events name are read.
+const named = await playersNamed(namedPlayers(f));
+const squad = squadByName(named.entries);
+const sections = matchSections(f, report !== null);
+const jsonld = sportsEvent(f, ctx.clubs, Astro.url, sportName(competitionSport(competitions, f.competition)), league);
+cachePage(Astro, ctx, [found, competitionsFound, named], { live: f.status === "live" });
+---
+
+<Base title={title} description={description} content={{ collection: COLLECTIONS.fixtures, id: f.id, slug }} site={ctx}>
+	<JsonLd slot="head" data={jsonld} />
+	<MatchHero fixture={f} clubs={ctx.clubs} timeZone={ctx.timeZone} competition={league} sections={sections} calendarUrl={icsUrl.href} />
+
+	<div class="match-grid">
+		{
+			f.events.length > 0 && (
+				<section class="section" id="timeline" aria-labelledby="events-heading">
+					<SectionHead id="events-heading" title="Timeline" />
+					<Timeline fixture={f} clubs={ctx.clubs} pack={pack} squad={squad} />
+				</section>
+			)
+		}
+		<div class="match-side">
+	{
+		f.events.length > 0 && (
+			<section class="section" id="statistics" aria-labelledby="stats-heading">
+				<SectionHead id="stats-heading" title="Statistics" />
+				<MatchStats fixture={f} clubs={ctx.clubs} pack={pack} />
+			</section>
+		)
+	}
+	{
+		report && (
+			<section class="section prose" id="report" aria-labelledby="report-heading">
+				<h2 id="report-heading">Match report</h2>
+				<PortableText value={report as never} />
+			</section>
+		)
+	}
+	</div>
+	</div>
+
+	<p>
+		<a class="back" href={f.status === "ft" ? "/results" : "/fixtures"}>
+			Back to {f.status === "ft" ? "results" : "fixtures"}
+		</a>
+	</p>
+</Base>
+
+<style>
+	@layer components {
+		.match-grid {
+			display: grid;
+			gap: 0 2.5rem;
+			align-items: start;
+		}
+
+		.match-grid > * {
+			min-width: 0;
+		}
+
+		.back {
+			display: inline-flex;
+			align-items: center;
+			min-height: 44px;
+		}
+
+		@media (min-width: 64rem) {
+			.match-grid {
+				grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			}
+		}
+	}
+</style>

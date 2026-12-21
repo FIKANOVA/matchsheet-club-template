@@ -1,0 +1,38 @@
+{
+	// MatchSheet club starter. Rename the Worker, database and bucket for your
+	// club before the first deploy. The first `wrangler deploy` creates the
+	// database, bucket and KV namespace by name; to use existing ones, add
+	// their ids (`database_id`, `id`) here.
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "matchsheet-template",
+	"main": "./src/worker.ts",
+	"compatibility_date": "2026-02-24",
+	"compatibility_flags": ["nodejs_compat"],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "matchsheet-template",
+		},
+	],
+	"r2_buckets": [
+		{
+			"binding": "MEDIA",
+			"bucket_name": "matchsheet-template-media",
+		},
+	],
+	// Astro sessions.
+	"kv_namespaces": [{ "binding": "SESSION" }],
+	// Co-editing rooms (off unless `coEditing: true` is set in emdash()).
+	"durable_objects": {
+		"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
+	},
+	"exports": {
+		"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
+	},
+	// Worker Loader: runs the three sandboxed MatchSheet plugins. Needs the
+	// Workers Paid plan. Without it EmDash logs a warning and skips them.
+	"worker_loaders": [{ "binding": "LOADER" }],
+	// Scheduled publishing, plugin cron tasks and maintenance.
+	"triggers": { "crons": ["* * * * *"] },
+	"observability": { "enabled": true },
+}

@@ -1,0 +1,132 @@
+---
+// Statistics: each event type in the sport pack, counted for both sides,
+// with bars sized by share. Only types that happened in the match are shown.
+import type { ClubMap, Fixture } from "../../lib/content";
+import type { SportPack } from "@matchsheet/core";
+import { matchStats } from "../../lib/view/match";
+
+interface Props {
+	fixture: Fixture;
+	clubs: ClubMap;
+	pack: SportPack;
+}
+
+const { fixture: f, clubs, pack } = Astro.props;
+const { rows, homeName, awayName, style } = matchStats(f, clubs, pack);
+---
+
+{
+	rows.length > 0 && (
+		<table class="stats" style={style}>
+			<caption class="visually-hidden">Match statistics</caption>
+			<thead>
+				<tr>
+					<th scope="col">{homeName}</th>
+					<th scope="col"><span class="visually-hidden">Statistic</span></th>
+					<th scope="col">{awayName}</th>
+				</tr>
+			</thead>
+			<tbody>
+				{rows.map((r) => {
+					return (
+						<tr>
+							<td class="stats-n">{r.home}</td>
+							<th scope="row">
+								<span class="stats-label">{r.label}</span>
+								<span class="stats-bar" aria-hidden="true">
+									<span class:list={["stats-home", { lead: r.home > r.away }]} style={`width:${r.homeShare}%`} />
+									<span class:list={["stats-away", { lead: r.away > r.home }]} style={`width:${r.awayShare}%`} />
+								</span>
+							</th>
+							<td class="stats-n">{r.away}</td>
+						</tr>
+					);
+				})}
+			</tbody>
+		</table>
+	)
+}
+
+<style>
+	@layer components {
+		.stats {
+			width: 100%;
+			table-layout: fixed;
+			border-collapse: separate;
+			border-spacing: 0;
+			background: var(--card);
+			border: 1px solid var(--border);
+			border-radius: var(--radius-lg);
+			box-shadow: var(--shadow-sm);
+			overflow: hidden;
+		}
+
+		thead th {
+			padding: 0.65rem 0.75rem;
+			border-bottom: 1px solid var(--border);
+			font-weight: var(--weight-medium);
+			font-size: var(--text-sm);
+			text-align: left;
+		}
+
+		thead th:first-child,
+		thead th:last-child {
+			width: 28%;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		thead th:last-child {
+			text-align: right;
+		}
+
+		td,
+		tbody th {
+			padding: 0.55rem 0.75rem;
+			border-top: 1px solid var(--border);
+		}
+
+		tbody th {
+			font-weight: var(--weight-normal);
+			font-size: var(--text-sm);
+			text-align: center;
+		}
+
+		.stats-label {
+			display: block;
+			margin-bottom: 0.35rem;
+		}
+
+		.stats-bar {
+			display: flex;
+			gap: 3px;
+			height: 0.45rem;
+		}
+
+		.stats-bar span {
+			border-radius: var(--radius-full);
+			min-width: 3px;
+			opacity: 0.45;
+		}
+
+		.stats-bar span.lead {
+			opacity: 1;
+		}
+
+		.stats-home {
+			background: var(--home);
+			margin-left: auto;
+		}
+
+		.stats-away {
+			background: var(--away);
+		}
+
+		.stats-n {
+			font-weight: var(--weight-medium);
+			font-size: var(--text-lg);
+			text-align: center;
+		}
+	}
+</style>

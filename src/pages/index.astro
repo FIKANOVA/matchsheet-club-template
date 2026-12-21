@@ -1,0 +1,199 @@
+---
+import JsonLd from "../components/JsonLd.astro";
+import MatchGrid from "../components/match/MatchGrid.astro";
+import MatchHero from "../components/match/MatchHero.astro";
+import StandingsTable from "../components/table/StandingsTable.astro";
+import Card from "../components/ui/Card.astro";
+import Icon from "../components/ui/Icon.astro";
+import SectionHead from "../components/ui/SectionHead.astro";
+import Base from "../layouts/Base.astro";
+import { formatLongDate } from "../lib/format";
+import { sportName, sportsOrganization } from "../lib/jsonld";
+import { clubFixtures, latestNews, latestResults, upcomingFixtures } from "../lib/queries";
+import { cachePage, loadCompetitions, loadMainCompetition, loadSite, loadTable } from "../lib/request";
+import { sportsRouteUrl } from "../lib/standings";
+import { homeMatches } from "../lib/view/fixtures";
+import { storySummary } from "../lib/view/posts";
+import { competitionName, competitionNames, competitionSport } from "../lib/view/site";
+import { parseZones } from "../lib/zones";
+
+export const prerender = false;
+
+const now = new Date();
+const [ctx, competitionsFound, mainFound] = await Promise.all([
+	loadSite(Astro.locals),
+	loadCompetitions(Astro.locals),
+	loadMainCompetition(Astro.locals),
+]);
+const { competitions } = competitionsFound;
+const main = mainFound.competition;
+const homeSlug = ctx.home?.slug ?? null;
+// One more of each than the lists show: the featured match may be one of them.
+const SHOWN = 3;
+const [upcoming, results, news] = await Promise.all([
+	homeSlug ? clubFixtures(homeSlug, "upcoming", SHOWN + 1, now) : upcomingFixtures({}, SHOWN + 1, now),
+	homeSlug ? clubFixtures(homeSlug, "results", SHOWN + 1, now) : latestResults({}, SHOWN + 1),
+	latestNews(SHOWN),
+]);
+// The scoreboard: live match, else next match, else latest result.
+const { featured, comingUp, recent } = homeMatches(upcoming.entries, results.entries, now, SHOWN);
+const featuredIcs = featured ? sportsRouteUrl(Astro.url, "calendar", { id: featured.id }).href : null;
+
+const competitionSlug = main?.slug ?? null;
+const table = main
+	? await loadTable(Astro.locals, Astro.url, { competition: main.slug, season: main.season })
+	: ({ ok: false, message: "Add a competition to show a table." } as const);
+const sport = sportName(competitionSport(competitions, competitionSlug));
+const stories = news.entries.map(storySummary);
+// Rows on the home page mix competitions, so each names its own.
+const names = competitionNames(competitions);
+// The table comes from fixtures, so the fixture reads' tags cover it too.
+cachePage(Astro, ctx, [competitionsFound, mainFound, upcoming, results, news], { live: featured?.status === "live" });
+---
+
+<Base title={ctx.title} description={ctx.tagline} site={ctx}>
+	{ctx.home && <JsonLd slot="head" data={sportsOrganization(ctx.home, Astro.url, sport)} />}
+	<h1 class="visually-hidden">{ctx.title}</h1>
+
+	{
+		featured ? (
+			<MatchHero
+				variant="home"
+				fixture={featured}
+				clubs={ctx.clubs}
+				timeZone={ctx.timeZone}
+				competition={competitionName(competitions, featured.competition)}
+				calendarUrl={featuredIcs}
+			/>
+		) : (
+			<Card as="section" padded class="no-match" aria-labelledby="no-match-heading">
+				<h2 id="no-match-heading">No matches yet</h2>
+				<p class="lede">Add fixtures in the admin and the next match appears here.</p>
+			</Card>
+		)
+	}
+
+	<div class="home-grid">
+		<div class="home-main">
+			{
+				recent.length > 0 && (
+					<section class="section" aria-labelledby="results-heading">
+						<SectionHead id="results-heading" title="Latest results" href="/results" linkLabel="All results" />
+						<MatchGrid fixtures={recent} clubs={ctx.clubs} timeZone={ctx.timeZone} homeClub={homeSlug} competitions={names} groupByDay={false} />
+					</section>
+				)
+			}
+			{
+				comingUp.length > 0 && (
+					<section class="section" aria-labelledby="next-heading">
+						<SectionHead id="next-heading" title="Coming up" href="/fixtures" linkLabel="All fixtures" />
+						<MatchGrid fixtures={comingUp} clubs={ctx.clubs} timeZone={ctx.timeZone} homeClub={homeSlug} competitions={names} groupByDay={false} />
+					</section>
+				)
+			}
+			<section class="section" aria-labelledby="news-heading">
+				<SectionHead id="news-heading" title="News" href="/news" linkLabel="All news" />
+				{stories.length === 0 && <p class="empty">No news yet. Stories you publish in the admin appear here.</p>}
+				<ul class="news-list">
+					{
+						stories.map((story, i) => {
+							return (
+								<li class:list={{ lead: i === 0 }}>
+									<h3>
+										<a href={`/news/${story.slug}`}>{story.title}</a>
+									</h3>
+									{story.excerpt && <p>{story.excerpt}</p>}
+									{story.published && (
+										<p class="meta">
+											<time datetime={story.published}>{formatLongDate(new Date(story.published), ctx.timeZone)}</time>
+										</p>
+									)}
+								</li>
+							);
+						})
+					}
+				</ul>
+			</section>
+		</div>
+
+		<aside class="home-side" aria-labelledby="table-heading">
+			<SectionHead id="table-heading" title={main ? main.name : "Table"} href="/table" linkLabel="Full table" />
+			<StandingsTable result={table} clubs={ctx.clubs} homeClub={homeSlug} compact zones={main ? parseZones(main.zones) : []} />
+			<a class="side-link" href="/calendar">
+				<Icon name="calendar" size={16} />
+				Add our fixtures to your phone's calendar
+			</a>
+		</aside>
+	</div>
+</Base>
+
+<style>
+	@layer components {
+		.no-match {
+			margin: 0 0 2.5rem;
+		}
+
+		.home-grid {
+			display: grid;
+			gap: 0.5rem 2.5rem;
+		}
+
+		.home-grid > * {
+			min-width: 0;
+		}
+
+		.side-link {
+			display: inline-flex;
+			align-items: center;
+			gap: 0.4rem;
+			min-height: 44px;
+			margin-top: 0.5rem;
+			font-weight: var(--weight-normal);
+			font-size: var(--text-sm);
+		}
+
+		.news-list {
+			list-style: none;
+			margin: 0;
+			padding: 0;
+		}
+
+		.news-list li {
+			padding: 1rem 0;
+			border-bottom: 1px solid var(--border);
+		}
+
+		.news-list li:first-child {
+			padding-top: 0.25rem;
+		}
+
+		.news-list h3 a {
+			text-decoration: none;
+		}
+
+		.news-list h3 a:hover {
+			text-decoration: underline;
+		}
+
+		.news-list li.lead h3 {
+			font-size: var(--text-2xl);
+		}
+
+		.news-list p {
+			margin-bottom: 0.4rem;
+			max-width: 40rem;
+		}
+
+		@media (min-width: 48rem) {
+			.home-grid {
+				grid-template-columns: minmax(0, 1fr) 22rem;
+				align-items: start;
+			}
+
+			.home-side {
+				position: sticky;
+				top: 1rem;
+			}
+		}
+	}
+</style>

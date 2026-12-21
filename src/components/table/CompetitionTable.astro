@@ -1,0 +1,105 @@
+---
+// Full table for one competition, shared by /table and /competitions/[slug].
+// Competitions whose fixtures have pools get one table per pool. The page
+// loads the tables (request.ts loadCompetitionTables) and the season's
+// fixtures; this component only renders them.
+import StandingsTable from "./StandingsTable.astro";
+import TopScorers from "./TopScorers.astro";
+import ZoneKey from "./ZoneKey.astro";
+import type { ClubMap, Competition, Fixture } from "../../lib/content";
+import type { CompetitionTables } from "../../lib/request";
+import { packFor } from "../../lib/sport";
+import { tableNote } from "../../lib/view/table";
+import { parseZones } from "../../lib/zones";
+
+interface Props {
+	competition: Competition;
+	clubs: ClubMap;
+	/** The competition's fixtures for its season, earliest first. */
+	fixtures: Fixture[];
+	homeClub: string | null;
+	tables: CompetitionTables;
+}
+
+const { competition, clubs, fixtures, homeClub, tables: loaded } = Astro.props;
+const { hasPools, tables } = loaded;
+const zones = parseZones(competition.zones);
+const pack = packFor(competition.sport);
+const note = tableNote(tables.map((t) => t.result));
+---
+
+<div class:list={["comp-body", { "has-pools": hasPools }]}>
+	<div class:list={["tables", { pools: hasPools }]}>
+		{
+			tables.map((t) => (
+				<StandingsTable
+					result={t.result}
+					clubs={clubs}
+					homeClub={homeClub}
+					caption={competition.name}
+					zones={zones}
+					fixtures={hasPools ? undefined : fixtures}
+					pool={hasPools ? t.pool : null}
+					showKey={!hasPools}
+				/>
+			))
+		}
+	</div>
+	<TopScorers pack={pack} fixtures={fixtures} clubs={clubs} homeClub={homeClub} />
+</div>
+{hasPools && <ZoneKey zones={zones} />}
+{
+	note && (
+		<p class="table-note">
+			{note.key && <>{note.key}. </>}
+			{note.corrected && "Some rows were corrected by the club. "}
+			Updated{" "}
+			<time datetime={note.computedAt}>
+				{note.updated} UTC
+			</time>
+			.
+		</p>
+	)
+}
+
+<style>
+	@layer components {
+		.comp-body {
+			display: grid;
+			gap: 1.5rem;
+			align-items: start;
+			margin-top: 0.75rem;
+		}
+
+		/* The tables and the top scorers card are child components. */
+		.comp-body > :global(*) {
+			min-width: 0;
+		}
+
+		.tables {
+			display: grid;
+			gap: 1.5rem;
+		}
+
+		.table-note {
+			margin-top: 0.75rem;
+			font-size: var(--text-xs);
+			color: var(--muted-foreground);
+			max-width: 52rem;
+		}
+
+		@media (min-width: 64rem) {
+			.pools {
+				grid-template-columns: 1fr 1fr;
+			}
+
+			.comp-body:not(.has-pools):has(> :global(:nth-child(2))) {
+				grid-template-columns: minmax(0, 1fr) 19rem;
+			}
+
+			.has-pools > :global(:nth-child(2)) {
+				max-width: 28rem;
+			}
+		}
+	}
+</style>

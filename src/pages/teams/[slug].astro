@@ -1,0 +1,188 @@
+---
+import JsonLd from "../../components/JsonLd.astro";
+import MatchGrid from "../../components/match/MatchGrid.astro";
+import Card from "../../components/ui/Card.astro";
+import SectionHead from "../../components/ui/SectionHead.astro";
+import Base from "../../layouts/Base.astro";
+import { COLLECTIONS, dbId, text } from "../../lib/content";
+import { plainText } from "../../lib/format";
+import { sportName, sportsTeam } from "../../lib/jsonld";
+import { entryBySlug, latestResults, teamPlayers, upcomingFixtures } from "../../lib/queries";
+import { anyLive } from "../../lib/cache";
+import { cachePage, loadCompetitions, loadSite } from "../../lib/request";
+import { squadList } from "../../lib/view/squad";
+import { competitionName, competitionSport } from "../../lib/view/site";
+import { PortableText } from "emdash/ui";
+
+export const prerender = false;
+
+const SHOWN = 5;
+const slug = Astro.params.slug ?? "";
+const [found, ctx, competitionsFound, players, upcomingFound, resultsFound] = await Promise.all([
+	entryBySlug(COLLECTIONS.teams, slug),
+	loadSite(Astro.locals),
+	loadCompetitions(Astro.locals),
+	teamPlayers(slug),
+	upcomingFixtures({ team: slug }, SHOWN),
+	latestResults({ team: slug }, SHOWN),
+]);
+const team = found.entry;
+const { competitions } = competitionsFound;
+cachePage(Astro, ctx, [found, competitionsFound, players, upcomingFound, resultsFound], { live: anyLive(upcomingFound.entries) });
+if (!team) return Astro.rewrite("/404");
+
+const name = text(team.data.name) ?? slug;
+const squad = squadList(players.entries);
+const upcoming = upcomingFound.entries;
+const results = resultsFound.entries;
+const competitionSlug = text(team.data.competition);
+const league = competitionName(competitions, competitionSlug);
+const clubSlug = text(team.data.club);
+const club = clubSlug ? (ctx.clubs.get(clubSlug) ?? null) : ctx.home;
+const description = text(team.data.summary) ?? (plainText(team.data.about) || `${name}: squad, fixtures and results.`);
+const jsonld = sportsTeam({
+	name: club ? `${club.name} ${name}` : name,
+	url: new URL(`/teams/${slug}`, Astro.url),
+	sport: sportName(competitionSport(competitions, competitionSlug)),
+	club,
+	origin: Astro.url,
+	coach: text(team.data.coach),
+	league,
+	athletes: squad.map((p) => ({ name: p.name ?? p.slug, position: p.position })),
+});
+---
+
+<Base title={name} description={description} content={{ collection: COLLECTIONS.teams, id: dbId(team), slug }} site={ctx}>
+	<JsonLd slot="head" data={jsonld} />
+	<div class="page-head">
+		<h1>{name}</h1>
+		{text(team.data.summary) && <p class="lede">{text(team.data.summary)}</p>}
+	</div>
+
+	<div class="team-grid">
+		<div>
+			<section class="section" aria-labelledby="team-fixtures">
+				<SectionHead id="team-fixtures" title="Next matches" href="/fixtures" linkLabel="All fixtures" />
+				<MatchGrid fixtures={upcoming} clubs={ctx.clubs} timeZone={ctx.timeZone} homeClub={club?.slug ?? null} empty="No fixtures scheduled." groupByDay={false} />
+			</section>
+			<section class="section" aria-labelledby="team-results">
+				<SectionHead id="team-results" title="Recent results" href="/results" linkLabel="All results" />
+				<MatchGrid fixtures={results} clubs={ctx.clubs} timeZone={ctx.timeZone} homeClub={club?.slug ?? null} empty="No results yet." groupByDay={false} />
+			</section>
+			<section class="section" aria-labelledby="team-squad">
+				<SectionHead id="team-squad" title="Squad" />
+				{squad.length === 0 && <p class="empty">No players listed yet.</p>}
+				<ul class="squad">
+					{
+						squad.map((p) => (
+							<li>
+								<span class="number">{p.number ?? ""}</span>
+								<span>
+									<a href={`/players/${p.slug}`}>{p.name}</a>
+									{p.position && <span class="meta"> · {p.position}</span>}
+								</span>
+							</li>
+						))
+					}
+				</ul>
+			</section>
+		</div>
+		<aside>
+			<Card padded class="details">
+				<h2>Team details</h2>
+				<dl>
+					{
+						league && (
+							<>
+								<dt>Competition</dt>
+								<dd>
+									<a href={`/competitions/${competitionSlug}`}>{league}</a>
+								</dd>
+							</>
+						)
+					}
+					{
+						text(team.data.coach) && (
+							<>
+								<dt>Head coach</dt>
+								<dd>{text(team.data.coach)}</dd>
+							</>
+						)
+					}
+					{
+						text(team.data.captain) && (
+							<>
+								<dt>Captain</dt>
+								<dd>{text(team.data.captain)}</dd>
+							</>
+						)
+					}
+					{
+						text(team.data.training) && (
+							<>
+								<dt>Training</dt>
+								<dd>{text(team.data.training)}</dd>
+							</>
+						)
+					}
+				</dl>
+				{Array.isArray(team.data.about) && <PortableText value={team.data.about as never} />}
+			</Card>
+		</aside>
+	</div>
+</Base>
+
+<style>
+	@layer components {
+		.team-grid {
+			display: grid;
+			gap: 2rem;
+		}
+
+		.team-grid > * {
+			min-width: 0;
+		}
+
+		.squad {
+			list-style: none;
+			margin: 0;
+			padding: 0;
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+			gap: 0 1.25rem;
+		}
+
+		.squad li {
+			display: flex;
+			gap: 0.65rem;
+			padding: 0.5rem 0;
+			border-bottom: 1px solid var(--border);
+		}
+
+		.number {
+			font-weight: var(--weight-medium);
+			font-size: var(--text-lg);
+			min-width: 1.75rem;
+			color: var(--muted-foreground);
+		}
+
+		.details h2 {
+			font-size: var(--text-xl);
+		}
+
+		.details dt {
+			font-size: var(--text-xs);
+			color: var(--muted-foreground);
+		}
+
+		.details dd {
+			margin: 0 0 0.75rem;
+		}
+
+		@media (min-width: 48rem) {
+			.team-grid {
+				grid-template-columns: 3fr 2fr;
+			}
+		}
+	}
+</style>

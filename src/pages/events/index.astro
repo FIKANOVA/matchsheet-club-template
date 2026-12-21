@@ -1,0 +1,78 @@
+---
+import Base from "../../layouts/Base.astro";
+import { formatLongDate, formatTime } from "../../lib/format";
+import { upcomingEvents } from "../../lib/queries";
+import { cachePage, loadSite } from "../../lib/request";
+import { eventSummary } from "../../lib/view/posts";
+
+export const prerender = false;
+
+// Events from yesterday on, soonest first.
+const [ctx, found] = await Promise.all([loadSite(Astro.locals), upcomingEvents()]);
+const events = found.entries.map(eventSummary);
+cachePage(Astro, ctx, [found]);
+---
+
+<Base title="Events" description={`Club events at ${ctx.title}.`} site={ctx}>
+	<div class="page-head">
+		<h1>Events</h1>
+		<p class="lede">Socials, open days and meetings. Matches are on the <a href="/fixtures">fixtures</a> page.</p>
+	</div>
+	{events.length === 0 && <p class="empty">No upcoming events.</p>}
+	<ul class="card-list">
+		{
+			events.map(({ slug, title, start, venue, summary }) => (
+				<li>
+					<h2>
+						<a href={`/events/${slug}`}>{title}</a>
+					</h2>
+					<p class="meta">
+						{start && (
+							<time datetime={start.toISOString()}>
+								{formatLongDate(start, ctx.timeZone)}, {formatTime(start, ctx.timeZone)}
+							</time>
+						)}
+						{venue && ` · ${venue}`}
+					</p>
+					{summary && <p>{summary}</p>}
+				</li>
+			))
+		}
+	</ul>
+</Base>
+
+<style>
+	@layer components {
+		.card-list {
+			list-style: none;
+			margin: 0;
+			padding: 0;
+		}
+
+		.card-list li {
+			padding: 1rem 0;
+			border-bottom: 1px solid var(--border);
+		}
+
+		.card-list li:first-child {
+			padding-top: 0.25rem;
+		}
+
+		.card-list h2 {
+			font-size: var(--text-xl);
+		}
+
+		.card-list h2 a {
+			text-decoration: none;
+		}
+
+		.card-list h2 a:hover {
+			text-decoration: underline;
+		}
+
+		.card-list p {
+			margin-bottom: 0.4rem;
+			max-width: 40rem;
+		}
+	}
+</style>

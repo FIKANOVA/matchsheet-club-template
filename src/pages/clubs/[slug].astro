@@ -1,0 +1,199 @@
+---
+// A club's summary: crest and colours, where they stand in each competition
+// (position, record, points, form), their next match, recent results, and
+// for opponents the record against our club. Match cards here mark this
+// club (underline, Won/Lost) rather than ours.
+import ClubHero from "../../components/club/ClubHero.astro";
+import StandingCard from "../../components/club/StandingCard.astro";
+import JsonLd from "../../components/JsonLd.astro";
+import { PortableText } from "emdash/ui";
+import MatchCard from "../../components/match/MatchCard.astro";
+import MatchGrid from "../../components/match/MatchGrid.astro";
+import Card from "../../components/ui/Card.astro";
+import Base from "../../layouts/Base.astro";
+import { COLLECTIONS, dbId, text, toClub } from "../../lib/content";
+import { plainText } from "../../lib/format";
+import { formFor } from "../../lib/form";
+import { clubFixtures, entryBySlug, LIMITS } from "../../lib/queries";
+import { anyLive } from "../../lib/cache";
+import { cachePage, loadCompetitions, loadSite, loadTable } from "../../lib/request";
+import { clubCompetitions, clubMatches } from "../../lib/view/fixtures";
+import { clubFacts } from "../../lib/view/club";
+import { competitionName, competitionNames } from "../../lib/view/site";
+import { standingOf } from "../../lib/view/table";
+import { parseZones } from "../../lib/zones";
+
+export const prerender = false;
+
+const slug = Astro.params.slug ?? "";
+const [found, ctx, competitionsFound, theirsFound] = await Promise.all([
+	entryBySlug(COLLECTIONS.clubs, slug),
+	loadSite(Astro.locals),
+	loadCompetitions(Astro.locals),
+	// The club's matches, at home and away, earliest first.
+	clubFixtures(slug, "all", LIMITS.club),
+]);
+const { entry } = found;
+const { competitions } = competitionsFound;
+const theirs = theirsFound.entries;
+if (!entry) {
+	cachePage(Astro, ctx, [found, competitionsFound, theirsFound]);
+	return Astro.rewrite("/404");
+}
+const club = toClub(entry);
+const homeSlug = ctx.home?.slug ?? null;
+const isUs = club.slug === homeSlug;
+const now = new Date();
+const { next, recent, headToHead: h2h, ourRecord } = clubMatches(theirs, slug, homeSlug, now);
+// Standings come from fixtures, so the club's fixture read covers them too.
+cachePage(Astro, ctx, [found, competitionsFound, theirsFound], { live: anyLive([next]) });
+
+// Standing in each competition they have played in (per pool where there are pools).
+const played = clubCompetitions(theirs, slug);
+const standings = (
+	await Promise.all(
+		[...competitions.values()].map(async (c) => {
+			if (!played.has(c.slug)) return null;
+			const pool = played.get(c.slug) ?? null;
+			const result = await loadTable(Astro.locals, Astro.url, { competition: c.slug, season: c.season, group: pool });
+			const standing = standingOf(result, slug, parseZones(c.zones));
+			if (!standing) return null;
+			return {
+				slug: c.slug,
+				name: c.name,
+				pool,
+				...standing,
+				form: formFor(theirs, slug, { competition: c.slug, season: c.season, pool }),
+			};
+		}),
+	)
+).filter((s) => s !== null);
+
+const description = plainText(entry.data.about) || `${club.name}${club.ground ? `, ${club.ground}` : ""}.`;
+const jsonld = {
+	"@context": "https://schema.org",
+	"@type": "SportsOrganization",
+	name: club.name,
+	url: new URL(`/clubs/${slug}`, Astro.url).href,
+	foundingDate: text(entry.data.founded) ?? undefined,
+	location: club.ground ? { "@type": "Place", name: club.ground } : undefined,
+};
+const facts = clubFacts(club);
+---
+
+<Base title={club.name} description={description} content={{ collection: COLLECTIONS.clubs, id: dbId(entry), slug }} site={ctx}>
+	<JsonLd slot="head" data={jsonld} />
+
+	<ClubHero club={club} facts={facts} />
+
+	{
+		standings.length > 0 && (
+			<section class="section" aria-labelledby="standing-heading">
+				<h2 id="standing-heading">Standing</h2>
+				<div class="standing-grid">
+					{standings.map((s) => (
+						<StandingCard
+							href={`/competitions/${s.slug}`}
+							competition={s.name}
+							pool={s.pool}
+							position={s.position}
+							of={s.of}
+							zone={s.zone}
+							record={s.row}
+							form={s.form}
+						/>
+					))}
+				</div>
+			</section>
+		)
+	}
+
+	<div class="club-grid">
+		{
+			next && (
+				<section class="section" aria-labelledby="club-next">
+					<h2 id="club-next">Next match</h2>
+					<MatchCard fixture={next} clubs={ctx.clubs} timeZone={ctx.timeZone} homeClub={slug} competition={competitionName(competitions, next.competition)} />
+				</section>
+			)
+		}
+		{
+			!isUs && h2h.length > 0 && (
+				<section class="section" aria-labelledby="club-h2h">
+					<h2 id="club-h2h">Against {ctx.home?.shortName ?? "us"}</h2>
+					<Card padded>
+						<dl class="h2h">
+							<div><dt>{ctx.home?.shortName ?? "We"} won</dt><dd>{ourRecord.won}</dd></div>
+							<div><dt>Drawn</dt><dd>{ourRecord.drawn}</dd></div>
+							<div><dt>{club.shortName} won</dt><dd>{ourRecord.lost}</dd></div>
+						</dl>
+					</Card>
+				</section>
+			)
+		}
+	</div>
+
+	{
+		recent.length > 0 && (
+			<section class="section" aria-labelledby="club-recent">
+				<h2 id="club-recent">Recent results</h2>
+				<MatchGrid fixtures={recent} clubs={ctx.clubs} timeZone={ctx.timeZone} homeClub={slug} groupByDay={false} competitions={competitionNames(competitions)} />
+			</section>
+		)
+	}
+
+	{
+		Array.isArray(entry.data.about) && (
+			<section class="section prose" aria-labelledby="club-about">
+				<h2 id="club-about">About</h2>
+				<PortableText value={entry.data.about as never} />
+			</section>
+		)
+	}
+</Base>
+
+<style>
+	@layer components {
+		.standing-grid {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+			gap: 0.75rem;
+		}
+
+		.h2h {
+			display: grid;
+			grid-template-columns: repeat(3, 1fr);
+			gap: 0.75rem;
+		}
+
+		.h2h div {
+			display: grid;
+		}
+
+		.h2h dt {
+			font-size: var(--text-xs);
+			color: var(--muted-foreground);
+		}
+
+		.h2h dd {
+			font-size: var(--text-xl);
+			font-weight: var(--weight-medium);
+		}
+
+		.club-grid {
+			display: grid;
+			gap: 0 1.5rem;
+			align-items: start;
+		}
+
+		.club-grid > * {
+			min-width: 0;
+		}
+
+		@media (min-width: 48rem) {
+			.club-grid:has(> :nth-child(2)) {
+				grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			}
+		}
+	}
+</style>

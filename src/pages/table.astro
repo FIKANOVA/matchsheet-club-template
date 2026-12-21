@@ -1,0 +1,60 @@
+---
+import CompetitionTable from "../components/table/CompetitionTable.astro";
+import CompetitionHead from "../components/ui/CompetitionHead.astro";
+import Base from "../layouts/Base.astro";
+import { competitionFixtures } from "../lib/queries";
+import { cachePage, loadCompetitionTables, loadCompetitions, loadMainCompetition, loadSite } from "../lib/request";
+import { poolsOf } from "../lib/view/fixtures";
+
+export const prerender = false;
+
+const [ctx, competitionsFound, mainFound] = await Promise.all([
+	loadSite(Astro.locals),
+	loadCompetitions(Astro.locals),
+	loadMainCompetition(Astro.locals),
+]);
+const { competitions } = competitionsFound;
+const main = mainFound.competition;
+const homeSlug = ctx.home?.slug ?? null;
+// The main competition first, then every other competition that has matches
+// this season. Each competition's season is one filtered read.
+const read = await Promise.all(
+	[main, ...[...competitions.values()].filter((c) => c.slug !== main?.slug)]
+		.filter((c) => c !== null)
+		.map(async (c) => {
+			const season = await competitionFixtures(c.slug, { season: c.season });
+			const fixtures = season.entries;
+			if (c !== main && fixtures.length === 0) return { season, section: null };
+			const tables = await loadCompetitionTables(Astro.locals, Astro.url, c, poolsOf(fixtures));
+			return { season, section: { competition: c, fixtures, tables } };
+		}),
+);
+const sections = read.map((r) => r.section).filter((s) => s !== null);
+const name = main ? main.name : "Tables";
+// Tables come from fixtures, so the season reads' tags cover them too.
+cachePage(Astro, ctx, [competitionsFound, mainFound, ...read.map((r) => r.season)]);
+---
+
+<Base title={main ? `${name} table` : "Tables"} description={`League and pool tables for ${ctx.title}, worked out from the results.`} site={ctx}>
+	<div class="page-head">
+		<h1>Tables</h1>
+		<p class="lede">Worked out from the results as soon as a score is entered.</p>
+	</div>
+	{!main && <p class="empty">Add a competition and its fixtures to see a table here.</p>}
+	{
+		sections.map(({ competition: c, fixtures, tables }) => (
+			<section class="comp" aria-labelledby={`table-${c.slug}`}>
+				<CompetitionHead id={`table-${c.slug}`} name={c.name} href={`/competitions/${c.slug}`} season={c.season} />
+				<CompetitionTable competition={c} clubs={ctx.clubs} fixtures={fixtures} homeClub={homeSlug} tables={tables} />
+			</section>
+		))
+	}
+</Base>
+
+<style>
+	@layer components {
+		.comp {
+			margin: 0 0 2.75rem;
+		}
+	}
+</style>
